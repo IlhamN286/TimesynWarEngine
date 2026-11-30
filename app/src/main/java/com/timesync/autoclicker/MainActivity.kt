@@ -99,9 +99,9 @@ class MainActivity : AppCompatActivity() {
                     NtpTimeSync.syncNow { offset, rtt, ok ->
                         runOnUiThread {
                             tvSyncStatus.text = if (ok) {
-                                "Tersinkron WIB • Offset: ${offset}ms • Ping RTT: ${rtt}ms"
+                                "NTP valid • Offset: ${offset}ms • RTT: ${rtt}ms • ${NtpTimeSync.lastSyncDetail}"
                             } else {
-                                "Menggunakan jam perangkat lokal (Cek koneksi internet)"
+                                "Sinkronisasi NTP gagal • ${NtpTimeSync.lastSyncDetail}"
                             }
                         }
                     }
@@ -237,12 +237,12 @@ class MainActivity : AppCompatActivity() {
             }
 
             val lblDelay = TextView(this@MainActivity).apply {
-                text = "Jeda Target 1 (Konfirmasi) -> Target 2 (Buat Pesanan) [180–1200 ms]:"
+                text = "Jeda Target 1 (Konfirmasi) -> Target 2 (Buat Pesanan) [50–1200 ms]:"
                 setTextColor(Color.parseColor("#CBD5E1"))
                 textSize = 12f
             }
             etRefreshDelay = EditText(this@MainActivity).apply {
-                setText(prefs.getLong("refresh_delay_ms", 320L).coerceIn(180L, 1200L).toString())
+                setText(prefs.getLong("refresh_delay_ms", 320L).coerceIn(50L, 1200L).toString())
                 inputType = InputType.TYPE_CLASS_NUMBER
                 setSingleLine(true)
                 setTextColor(Color.WHITE)
@@ -277,12 +277,12 @@ class MainActivity : AppCompatActivity() {
             }
 
             val lblClickInterval = TextView(this@MainActivity).apply {
-                text = "Interval klik berulang (ms, 180–1000):"
+                text = "Interval klik berulang (ms, 50–1000):"
                 setTextColor(Color.parseColor("#CBD5E1"))
                 textSize = 12f
             }
             etClickInterval = EditText(this@MainActivity).apply {
-                setText(prefs.getLong("click_interval_ms", 230L).coerceIn(180L, 1000L).toString())
+                setText(prefs.getLong("click_interval_ms", 230L).coerceIn(50L, 1000L).toString())
                 inputType = InputType.TYPE_CLASS_NUMBER
                 setSingleLine(true)
                 setTextColor(Color.WHITE)
@@ -349,7 +349,7 @@ class MainActivity : AppCompatActivity() {
         NtpTimeSync.syncNow { offset, rtt, ok ->
             runOnUiThread {
                 tvSyncStatus.text = if (ok) {
-                    "Tersinkron WIB • Offset: ${offset}ms • Ping RTT: ${rtt}ms"
+                    "NTP valid • Offset: ${offset}ms • RTT: ${rtt}ms • ${NtpTimeSync.lastSyncDetail}"
                 } else {
                     "Mode Jam Lokal WIB"
                 }
@@ -371,7 +371,7 @@ class MainActivity : AppCompatActivity() {
     private fun startClockLoop() {
         val r = object : Runnable {
             override fun run() {
-                val now = System.currentTimeMillis() + AutoClickAccessibilityService.ntpOffsetMs
+                val now = NtpTimeSync.currentTimeMillis()
                 tvAtomicClock.text = clockFmt.format(Date(now)) + " WIB"
                 uiHandler.postDelayed(this, 80L)
             }
@@ -414,6 +414,11 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Aktifkan izin Tampil di Atas Aplikasi dulu!", Toast.LENGTH_SHORT).show()
             return
         }
+        if (!NtpTimeSync.isSyncReady) {
+            Toast.makeText(this, "Sinkronisasi NTP belum valid. Lakukan sinkron ulang dan pastikan minimal dua server waktu berhasil.", Toast.LENGTH_LONG).show()
+            return
+        }
+
         val service = AutoClickAccessibilityService.instance
         if (!isAccessibilityEnabled() || service == null) {
             Toast.makeText(this, "Aktifkan Layanan Aksesibilitas Timesyn War Engine dulu!", Toast.LENGTH_LONG).show()
@@ -435,16 +440,16 @@ class MainActivity : AppCompatActivity() {
         val delayMs = etRefreshDelay.text.toString().trim().toLongOrNull()
         val executionOffsetMs = etExecutionOffset.text.toString().trim().toIntOrNull()
         val clickIntervalMs = etClickInterval.text.toString().trim().toLongOrNull()
-        if (delayMs == null || delayMs !in 180L..1200L) {
-            Toast.makeText(this, "Delay Target 1 ke Target 2 harus 180–1200 ms.", Toast.LENGTH_SHORT).show()
+        if (delayMs == null || delayMs !in 50L..1200L) {
+            Toast.makeText(this, "Delay Target 1 ke Target 2 harus 50–1200 ms.", Toast.LENGTH_SHORT).show()
             return
         }
         if (executionOffsetMs == null || executionOffsetMs !in -500..500) {
             Toast.makeText(this, "Koreksi waktu klik harus -500 sampai +500 ms.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (clickIntervalMs == null || clickIntervalMs !in 180L..1000L) {
-            Toast.makeText(this, "Interval klik berulang harus 180–1000 ms.", Toast.LENGTH_SHORT).show()
+        if (clickIntervalMs == null || clickIntervalMs !in 50L..1000L) {
+            Toast.makeText(this, "Interval klik berulang harus 50–1000 ms.", Toast.LENGTH_SHORT).show()
             return
         }
         val autoStop = switchAutoStop.isChecked
@@ -458,7 +463,7 @@ class MainActivity : AppCompatActivity() {
             .apply()
 
         val tz = TimeZone.getTimeZone("Asia/Jakarta")
-        val atomicNow = System.currentTimeMillis() + AutoClickAccessibilityService.ntpOffsetMs
+        val atomicNow = NtpTimeSync.currentTimeMillis()
         val targetCal = Calendar.getInstance(tz).apply {
             timeInMillis = atomicNow
             set(Calendar.HOUR_OF_DAY, hh.coerceIn(0, 23))
