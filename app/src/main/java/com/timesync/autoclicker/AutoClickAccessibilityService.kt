@@ -763,11 +763,11 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
                     loopCount++
                     statusText.text = "ORDER #$loopCount"
-                    nextTapElapsedMs = now + clickIntervalMs
                     performHybridTap(
                         params = target2Params,
                         fallbackKeywords = listOf("Buat Pesanan", "Checkout", "Bayar Sekarang")
                     )
+                    nextTapElapsedMs = SystemClock.elapsedRealtime() + clickIntervalMs
                     handler.postDelayed(this, (nextTapElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                 }
             }
@@ -795,11 +795,11 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
                     singleLoop++
                     statusText.text = "TAP #$singleLoop"
-                    nextTapElapsedMs = now + clickIntervalMs
                     performHybridTap(
                         params = target1Params,
                         fallbackKeywords = listOf("Buat Pesanan", "Konfirmasi", "Beli Sekarang")
                     )
+                    nextTapElapsedMs = SystemClock.elapsedRealtime() + clickIntervalMs
                     handler.postDelayed(this, (nextTapElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                 }
             }
