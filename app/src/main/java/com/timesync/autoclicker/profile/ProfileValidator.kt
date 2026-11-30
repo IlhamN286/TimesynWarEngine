@@ -14,8 +14,8 @@ object ProfileValidator {
             return "Target time harus menggunakan HH:mm:ss:SSS."
         }
         if (profile.timing.executionOffsetMs !in -500..500) return "Execution Offset harus -500 sampai +500 ms."
-        if (profile.timing.clickIntervalMs !in 180L..1000L) return "Click Interval harus 180–1000 ms."
-        if (profile.timing.refreshDelayMs !in 180L..1200L) return "Delay Target harus 180–1200 ms."
+        if (profile.timing.clickIntervalMs !in 50L..1000L) return "Click Interval harus 50–1000 ms."
+        if (profile.timing.refreshDelayMs !in 50L..1200L) return "Delay Target harus 50–1200 ms."
         if (profile.layout.actions.size > MAX_ACTIONS) return "Maksimal $MAX_ACTIONS titik aksi."
         if (profile.layout.actions.any { it.x !in 0f..1f || it.y !in 0f..1f }) {
             return "Koordinat harus berada dalam rentang 0–1."
