@@ -1,6 +1,11 @@
 package com.timesync.autoclicker
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -14,12 +19,15 @@ import kotlin.math.abs
  * scheduling is monotonic and is not affected by wall-clock changes.
  */
 object NtpTimeSync {
+    const val COMPARISON_REFERENCE_URL = "https://time.is/id/Indonesia"
     private const val NTP_PORT = 123
     private const val PACKET_SIZE = 48
     private const val SOCKET_TIMEOUT_MS = 1_800
     private const val MAX_ACCEPTED_RTT_MS = 2_000L
     private const val MAX_OFFSET_SPREAD_MS = 100L
     private const val MAX_ABSOLUTE_OFFSET_MS = 60_000L
+    private const val MAX_GNSS_FIX_AGE_MS = 30_000L
+    private const val MAX_NTP_GNSS_OFFSET_DELTA_MS = 500L
     private const val MAX_SYNC_AGE_MS = 15L * 60L * 1_000L
 
     private val ntpHosts = listOf(
@@ -56,7 +64,10 @@ object NtpTimeSync {
     fun currentTimeMillis(): Long =
         baseServerEpochMs + (SystemClock.elapsedRealtime() - baseElapsedRealtimeMs)
 
-    fun syncNow(onComplete: ((offsetMs: Long, rttMs: Long, ok: Boolean) -> Unit)? = null) {
+    fun syncNow(
+        context: Context? = null,
+        onComplete: ((offsetMs: Long, rttMs: Long, ok: Boolean) -> Unit)? = null
+    ) {
         thread(name = "timesyn-ntp-sync") {
             try {
                 // One initial sample from each independent provider.
@@ -99,7 +110,17 @@ object NtpTimeSync {
                     )
                 }
 
-                val medianRtt = TimeSyncMath.medianAverage(valid.mapNotNull { it.sample?.roundTripMs }) ?: -1L
+                // Optional independent GNSS cross-check. NTP remains usable when
+                // location permission is absent or no fresh GPS fix is available.
+                val gnssOffset = context?.let { readFreshGnssOffsetMs(it) }
+                if (gnssOffset != null && abs(gnssOffset - medianOffset) > MAX_NTP_GNSS_OFFSET_DELTA_MS) {
+                    throw IllegalStateException(
+                        "Waktu NTP dan GNSS berbeda ${abs(gnssOffset - medianOffset)} ms " +
+                            "(batas ${MAX_NTP_GNSS_OFFSET_DELTA_MS} ms). Sinkronisasi ditolak."
+                    )
+                }
+
+                val medianRtt = valid.mapNotNull { it.sample?.roundTripMs }.minOrNull() ?: -1L
                 val correctedWallNow = System.currentTimeMillis() + medianOffset
                 val elapsedNow = SystemClock.elapsedRealtime()
                 baseServerEpochMs = correctedWallNow
@@ -108,7 +129,8 @@ object NtpTimeSync {
                 lastRoundTripMs = medianRtt
                 lastSuccessfulSyncElapsedMs = elapsedNow
                 syncReadyFlag = true
-                lastSyncDetail = "NTP quorum ${independentHosts.size}/3 • spread ${spread} ms"
+                val gnssStatus = if (gnssOffset != null) "GNSS cocok" else "GNSS tidak tersedia/izin belum diberikan"
+                lastSyncDetail = "NTP quorum ${independentHosts.size}/3 • spread ${spread} ms • ${gnssStatus}"
                 onComplete?.invoke(medianOffset, medianRtt, true)
             } catch (error: Exception) {
                 syncReadyFlag = false
@@ -116,6 +138,24 @@ object NtpTimeSync {
                 onComplete?.invoke(AutoClickAccessibilityService.ntpOffsetMs, 0L, false)
             }
         }
+    }
+
+    private fun readFreshGnssOffsetMs(context: Context): Long? {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) return null
+
+        return runCatching {
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val fix = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: return null
+            val nowElapsedNs = SystemClock.elapsedRealtimeNanos()
+            val fixElapsedNs = fix.elapsedRealtimeNanos
+            if (fixElapsedNs <= 0L || nowElapsedNs < fixElapsedNs) return null
+            val ageMs = (nowElapsedNs - fixElapsedNs) / 1_000_000L
+            if (ageMs > MAX_GNSS_FIX_AGE_MS || fix.time <= 0L) return null
+            val projectedGnssEpochMs = fix.time + ageMs
+            projectedGnssEpochMs - System.currentTimeMillis()
+        }.getOrNull()
     }
 
     private fun queryNtp(host: String): Probe {
