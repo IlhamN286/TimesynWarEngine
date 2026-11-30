@@ -95,13 +95,13 @@ class MainActivity : AppCompatActivity() {
             }
             val btnResync = createActionButton("SINKRON ULANG WAKTU SERVER", "#1E293B", "#38BDF8").apply {
                 setOnClickListener {
-                    tvSyncStatus.text = "Menyinkronkan quorum NTP (BMKG / Cloudflare / NIST)..."
-                    NtpTimeSync.syncNow { offset, rtt, ok ->
+                    tvSyncStatus.text = "Menyinkronkan NTP + pemeriksaan GNSS opsional (jika izin tersedia)..."
+                    NtpTimeSync.syncNow(this@MainActivity) { offset, rtt, ok ->
                         runOnUiThread {
                             tvSyncStatus.text = if (ok) {
-                                "NTP valid • Offset: ${offset}ms • RTT: ${rtt}ms • ${NtpTimeSync.lastSyncDetail}"
+                                "NTP valid • Offset: ${offset}ms • RTT: ${rtt}ms • ${NtpTimeSync.lastSyncDetail} • Pembanding: time.is/id/Indonesia"
                             } else {
-                                "Sinkronisasi NTP gagal • ${NtpTimeSync.lastSyncDetail}"
+                                "Sinkronisasi NTP gagal • ${NtpTimeSync.lastSyncDetail} • Pembanding: time.is/id/Indonesia"
                             }
                         }
                     }
@@ -346,10 +346,10 @@ class MainActivity : AppCompatActivity() {
         rootScroll.addView(container)
         setContentView(rootScroll)
 
-        NtpTimeSync.syncNow { offset, rtt, ok ->
+        NtpTimeSync.syncNow(this@MainActivity) { offset, rtt, ok ->
             runOnUiThread {
                 tvSyncStatus.text = if (ok) {
-                    "NTP valid • Offset: ${offset}ms • RTT: ${rtt}ms • ${NtpTimeSync.lastSyncDetail}"
+                    "NTP valid • Offset: ${offset}ms • RTT: ${rtt}ms • ${NtpTimeSync.lastSyncDetail} • Pembanding: time.is/id/Indonesia"
                 } else {
                     "Mode Jam Lokal WIB"
                 }
