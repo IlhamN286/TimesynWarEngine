@@ -4,7 +4,7 @@ import com.timesync.autoclicker.TargetTimeParser
 
 object ProfileValidator {
     const val MAX_ACTIONS = 10
-    const val MIN_ACTION_DELAY_MS = 0L
+    const val MIN_ACTION_DELAY_MS = 50L
     const val MAX_ACTION_DELAY_MS = 5000L
 
     fun validate(profile: ApplicationProfile): String? {
@@ -20,8 +20,8 @@ object ProfileValidator {
         if (profile.layout.actions.any { it.x !in 0f..1f || it.y !in 0f..1f }) {
             return "Koordinat harus berada dalam rentang 0–1."
         }
-        if (profile.layout.actions.any { it.delayAfterMs !in MIN_ACTION_DELAY_MS..MAX_ACTION_DELAY_MS }) {
-            return "Jeda khusus action harus 0–5000 ms (0 memakai timing profile)."
+        if (profile.layout.actions.any { it.delayAfterMs != 0L && it.delayAfterMs !in MIN_ACTION_DELAY_MS..MAX_ACTION_DELAY_MS }) {
+            return "Jeda khusus action harus 0 atau 50–5000 ms (0 memakai timing profile)."
         }
         if (profile.layout.actions.map { it.order }.toSet().size != profile.layout.actions.size) {
             return "Urutan action tidak boleh duplikat."
