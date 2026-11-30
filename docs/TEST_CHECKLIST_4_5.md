@@ -1,6 +1,6 @@
 # TimesynWarEngine 4.5.1 — HyperOS Gesture Diagnostics
 
-Target device: Tecno Pova, Android 15.
+Primary reproduction device: Xiaomi 15T Pro (record exact HyperOS and Android versions). Regression device: Tecno Pova, Android 15.
 
 ## NTP clock synchronization
 - [ ] Start the app with internet access and wait for NTP sync to finish.
