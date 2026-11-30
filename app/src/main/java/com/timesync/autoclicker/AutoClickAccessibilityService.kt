@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -70,10 +71,16 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val clockHandler = Handler(Looper.getMainLooper())
+    // Separate handler: stopExecution() must not erase gesture completion callbacks.
+    private val gestureCallbackHandler = Handler(Looper.getMainLooper())
 
     private val isScheduled = AtomicBoolean(false)
     private val isExecuting = AtomicBoolean(false)
     private val gestureInFlight = AtomicBoolean(false)
+    private var target1ScreenX = -1
+    private var target1ScreenY = -1
+    private var target2ScreenX = -1
+    private var target2ScreenY = -1
 
     private var anchorTargetElapsedMs: Long = 0L
     private var executionMode = MODE_SHIPPING_REFRESH
@@ -93,6 +100,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val capabilities = serviceInfo?.capabilities ?: 0
+        Log.i("TWE_GESTURE", "service_connected package=$packageName canPerformGestures=${capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0}")
         promoteToForeground()
     }
 
@@ -195,6 +204,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        Log.w("TWE_GESTURE", "accessibility_service_interrupted")
         removeOverlay()
     }
 
@@ -400,8 +410,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
                                 params = target2Params,
                                 fallbackKeywords = listOf("Buat Pesanan", "Checkout", "Bayar Sekarang")
                             ) { ok2, method2 ->
-                                val success = ok1 || ok2
-                                statusText.text = if (success) "OK ($method1/$method2)" else "BLOKIR OS"
+                                val success = ok1 && ok2
+                                statusText.text = "TES $method1 / $method2"
                                 statusText.setTextColor(Color.parseColor(if (success) "#10B981" else "#EF4444"))
                                 handler.postDelayed({
                                     restoreTargetOverlays()
@@ -504,6 +514,21 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun captureTargetScreenPoint(view: View, target: Int) {
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val x = location[0] + view.width / 2
+        val y = location[1] + view.height / 2
+        if (target == 1) {
+            target1ScreenX = x
+            target1ScreenY = y
+        } else {
+            target2ScreenX = x
+            target2ScreenY = y
+        }
+        Log.i("TWE_GESTURE", "target_point_captured target=$target x=$x y=$y size=${view.width}x${view.height}")
+    }
+
     private fun hideTargetOverlaysForClick() {
         val passFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -512,6 +537,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
         target1View?.let { v ->
             if (v.isAttachedToWindow) {
                 try {
+                    if (v.visibility == View.VISIBLE) captureTargetScreenPoint(v, 1)
                     v.visibility = View.GONE
                     target1Params.flags = passFlags
                     windowManager.updateViewLayout(v, target1Params)
@@ -521,6 +547,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
         target2View?.let { v ->
             if (v.isAttachedToWindow) {
                 try {
+                    if (v.visibility == View.VISIBLE) captureTargetScreenPoint(v, 2)
                     v.visibility = View.GONE
                     target2Params.flags = passFlags
                     windowManager.updateViewLayout(v, target2Params)
@@ -822,10 +849,18 @@ class AutoClickAccessibilityService : AccessibilityService() {
         val safeMargin = dp(10).toFloat()
         val halfSize = dp(54) / 2f
         val statusBarOffset = getStatusBarHeight().toFloat()
-        val cx = (params.x.toFloat() + halfSize)
+        val fallbackX = (params.x.toFloat() + halfSize)
             .coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
-        val cy = (params.y.toFloat() + halfSize)
+        val fallbackY = (params.y.toFloat() + halfSize)
             .coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
+        val capturedPoint = when {
+            target1View != null && params === target1Params && target1ScreenX >= 0 -> target1ScreenX.toFloat() to target1ScreenY.toFloat()
+            target2View != null && params === target2Params && target2ScreenX >= 0 -> target2ScreenX.toFloat() to target2ScreenY.toFloat()
+            else -> fallbackX to fallbackY
+        }
+        val cx = capturedPoint.first.coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
+        val cy = capturedPoint.second.coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
+        Log.i("TWE_GESTURE", "tap_prepare x=${cx.toInt()} y=${cy.toInt()} fallback=${capturedPoint.first == fallbackX && capturedPoint.second == fallbackY} display=${sw.toInt()}x${sh.toInt()}")
 
         fun tryAccessibilityFallback(): Boolean {
             return try {
@@ -855,30 +890,51 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 35L))
                 .build()
 
+            val callbackResolved = AtomicBoolean(false)
+            val timeout = Runnable {
+                if (callbackResolved.compareAndSet(false, true)) {
+                    gestureInFlight.set(false)
+                    Log.e("TWE_GESTURE", "gesture_callback_timeout x=${cx.toInt()} y=${cy.toInt()}")
+                    onResult?.invoke(false, "CALLBACK_TIMEOUT")
+                }
+            }
             val callback = object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (!callbackResolved.compareAndSet(false, true)) return
+                    gestureCallbackHandler.removeCallbacks(timeout)
                     gestureInFlight.set(false)
-                    onResult?.invoke(true, "GESTURE")
+                    Log.i("TWE_GESTURE", "gesture_completed x=${cx.toInt()} y=${cy.toInt()}")
+                    onResult?.invoke(true, "GESTURE_OK")
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (!callbackResolved.compareAndSet(false, true)) return
+                    gestureCallbackHandler.removeCallbacks(timeout)
                     val fallbackClicked = tryAccessibilityFallback()
                     gestureInFlight.set(false)
-                    onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "CANCEL")
+                    Log.w("TWE_GESTURE", "gesture_cancelled fallback=$fallbackClicked x=${cx.toInt()} y=${cy.toInt()}")
+                    onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "CANCELLED")
                 }
             }
 
-            // Default callback looper is not cleared by STOP's pending-loop cleanup.
-            val dispatched = dispatchGesture(gesture, callback, null)
+            // A dedicated callback handler survives stopExecution() callback cleanup.
+            val dispatched = dispatchGesture(gesture, callback, gestureCallbackHandler)
             if (!dispatched) {
-                val fallbackClicked = tryAccessibilityFallback()
-                gestureInFlight.set(false)
-                onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "NO_DISP")
+                if (callbackResolved.compareAndSet(false, true)) {
+                    val fallbackClicked = tryAccessibilityFallback()
+                    gestureInFlight.set(false)
+                    Log.e("TWE_GESTURE", "dispatch_rejected fallback=$fallbackClicked x=${cx.toInt()} y=${cy.toInt()}")
+                    onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "DISPATCH_REJECTED")
+                }
+            } else {
+                Log.i("TWE_GESTURE", "dispatch_accepted x=${cx.toInt()} y=${cy.toInt()} duration_ms=35")
+                gestureCallbackHandler.postDelayed(timeout, 1500L)
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             val fallbackClicked = tryAccessibilityFallback()
             gestureInFlight.set(false)
-            onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "ERR")
+            Log.e("TWE_GESTURE", "dispatch_exception fallback=$fallbackClicked", error)
+            onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "EXCEPTION")
         }
     }
 
