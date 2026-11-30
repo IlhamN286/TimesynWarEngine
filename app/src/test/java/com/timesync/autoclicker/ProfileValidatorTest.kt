@@ -15,6 +15,46 @@ class ProfileValidatorTest {
         assertNull(ProfileValidator.validate(profile))
     }
 
+    @Test fun accepts50msTimingForProfile() {
+        val profile = ApplicationProfile(
+            name = "Fast Profile",
+            packageName = "com.example.fast",
+            timing = TimingConfig(clickIntervalMs = 50L, refreshDelayMs = 50L)
+        )
+        assertNull(ProfileValidator.validate(profile))
+    }
+
+    @Test fun rejectsTimingBelow50ms() {
+        val profile = ApplicationProfile(
+            name = "Too Fast",
+            packageName = "com.example.fast",
+            timing = TimingConfig(clickIntervalMs = 49L, refreshDelayMs = 50L)
+        )
+        assertNotNull(ProfileValidator.validate(profile))
+    }
+
+    @Test fun accepts50msCustomActionDelay() {
+        val profile = ApplicationProfile(
+            name = "Fast Action",
+            packageName = "com.example.fast",
+            layout = LayoutConfig(actions = listOf(
+                ActionPoint(x = .5f, y = .5f, order = 1, delayAfterMs = 50L)
+            ))
+        )
+        assertNull(ProfileValidator.validate(profile))
+    }
+
+    @Test fun rejectsCustomActionDelayBelow50ms() {
+        val profile = ApplicationProfile(
+            name = "Too Fast Action",
+            packageName = "com.example.fast",
+            layout = LayoutConfig(actions = listOf(
+                ActionPoint(x = .5f, y = .5f, order = 1, delayAfterMs = 49L)
+            ))
+        )
+        assertNotNull(ProfileValidator.validate(profile))
+    }
+
     @Test fun rejectsInvalidPackageName() {
         assertNotNull(ProfileValidator.validate(ApplicationProfile(name = "Bad", packageName = "not a package")))
     }

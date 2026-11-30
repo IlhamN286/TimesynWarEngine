@@ -14,7 +14,7 @@ Menambahkan kalibrasi jeda otomatis untuk merekomendasikan nilai `refresh_delay_
 1. **Network sampling**: ambil beberapa sampel HTTPS HEAD (timeout singkat), catat RTT dan status berhasil/gagal. Jangan memakai HTTP cleartext.
 2. **Local response sampling**: jalankan sejumlah siklus kerja lokal non-interaktif dengan `SystemClock.elapsedRealtime()` untuk mengukur variasi waktu respons/penjadwalan perangkat. Tidak ada input ke aplikasi lain.
 3. **Analisis**: hitung median RTT, p95 RTT, jitter (p95 - median), local p95, dan rasio request berhasil.
-4. **Rekomendasi**: hitung baseline konservatif dari nilai-nilai tersebut, bulatkan ke kelipatan 20 ms, lalu batasi ke rentang yang didukung aplikasi (180–1200 ms). Jangan memilih nilai lebih cepat hanya karena satu sampel cepat.
+4. **Rekomendasi**: hitung baseline konservatif dari nilai-nilai tersebut, bulatkan ke kelipatan 20 ms, lalu batasi ke rentang yang didukung aplikasi (50–1200 ms). Jangan memilih nilai lebih cepat hanya karena satu sampel cepat.
 5. **Konfirmasi**: tampilkan metrik, rekomendasi, dan tombol Terapkan. Pengguna harus menekan Terapkan untuk mengubah nilai jeda yang tersimpan.
 
 ## Rancangan UI
@@ -44,7 +44,7 @@ Panel **Kalibrasi Jeda Otomatis (Hybrid / Safe)** memuat:
 - Minimal 5 sampel network berhasil dari maksimal 8 percobaan; jika tidak tercapai, tampilkan kalibrasi gagal/tidak cukup data dan jangan mengubah konfigurasi.
 - Local sampling minimal 20 siklus.
 - Gunakan p95, bukan rata-rata saja, untuk mengurangi sensitivitas terhadap lonjakan.
-- Input manual dibatasi 180–1200 ms. Rekomendasi otomatis memiliki batas bawah konservatif 320 ms karena pengujian safe tidak mengukur respons UI target secara langsung; batas atas rekomendasi 1200 ms.
+- Input manual dibatasi 50–1200 ms untuk delay T1→T2 dan 50–1000 ms untuk interval klik. Rekomendasi otomatis tetap memiliki batas bawah konservatif 320 ms karena pengujian safe tidak mengukur respons UI target secara langsung; batas atas rekomendasi 1200 ms.
 - Nilai ambang final harus ditinjau setelah hasil uji perangkat nyata; angka ini adalah parameter awal, bukan standar universal.
 
 ## Kriteria penerimaan
@@ -64,9 +64,13 @@ Panel **Kalibrasi Jeda Otomatis (Hybrid / Safe)** memuat:
 - Pengujian unit telah ditambahkan; build CI dan uji perangkat fisik masih menunggu verifikasi.
 - Endpoint jaringan hanya mengukur RTT HTTPS ke endpoint health publik. Hasil bukan ukuran langsung waktu respons Shopee, sehingga rekomendasi otomatis dijaga minimal 320 ms.
 
-## Penyesuaian waktu target dan klik — versi 4.3
+## Penyesuaian waktu dan presisi — versi 4.5
 - Format target menggunakan `HH:mm:ss:SSS` (24 jam, WIB), dengan validasi ketat tiap komponen.
 - Koreksi waktu mulai eksekusi: `-500..+500 ms`. Nilai positif memajukan awal urutan klik; nilai negatif mengundurkannya.
-- Delay Target 1 → Target 2 tetap diatur terpisah pada `180..1200 ms`.
-- Interval klik berulang dapat diatur pada `180..1000 ms`, diterapkan pada jeda antar-eksekusi berulang.
+- Delay Target 1 → Target 2 dapat diatur terpisah pada `50..1200 ms`.
+- Interval klik berulang dapat diatur pada `50..1000 ms`, dijadwalkan start-to-start dengan guard agar gesture sebelumnya selesai sebelum dispatch berikutnya.
 - Batasan: nilai milidetik adalah resolusi input/jadwal, bukan jaminan ketepatan sentuhan fisik 1 ms. Android, beban CPU, frame scheduling, dan Accessibility dispatch dapat menambah variasi.
+
+- Sinkronisasi waktu memakai quorum minimal dua server NTP independen (BMKG, Cloudflare, NIST), dengan toleransi spread 100 ms; hasil diproyeksikan menggunakan `SystemClock.elapsedRealtime()`.
+- WAR ditolak bila sinkronisasi belum valid atau lebih tua dari 15 menit. NTP tidak menggunakan HTTP Date header beresolusi detik.
+- Batas 50 ms adalah interval konfigurasi, bukan jaminan sentuhan fisik tepat 50 ms. Beban UI, scheduler Android, dan Accessibility dispatch tetap dapat menambah keterlambatan.

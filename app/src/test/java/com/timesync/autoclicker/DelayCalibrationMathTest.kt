@@ -17,6 +17,12 @@ class DelayCalibrationMathTest {
     }
 
     @Test
+    fun manualTimingMinimumIs50msWhileSafeRecommendationStaysConservative() {
+        assertEquals(50L, DelayCalibrationMath.MIN_DELAY_MS)
+        assertEquals(320L, DelayCalibrationMath.recommendDelay(100L, 140L, 5L))
+    }
+
+    @Test
     fun recommendation_isClampedAndRoundedToTwentyMs() {
         val result = DelayCalibrationMath.recommendDelay(100L, 140L, 5L)
         assertEquals(320L, result)

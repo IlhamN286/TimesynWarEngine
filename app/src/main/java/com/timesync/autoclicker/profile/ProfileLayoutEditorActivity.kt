@@ -113,7 +113,7 @@ class ProfileLayoutEditorActivity : Activity() {
         val name = EditText(this).apply { setText(action.name); hint = "Nama action" }
         val delay = EditText(this).apply {
             setText(action.delayAfterMs.toString())
-            hint = "Delay khusus (0=profile default, 100–5000 ms)"
+            hint = "Delay khusus (0=profile default, 50–5000 ms)"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
         val content = LinearLayout(this).apply {

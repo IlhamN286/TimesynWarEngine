@@ -5,9 +5,9 @@ Version 4.4 introduces locally stored application profiles. Each profile stores:
 - Display name and Android package name.
 - Target time in strict `HH:mm:ss:SSS` format.
 - Execution offset (-500..+500 ms).
-- Click interval (180..1000 ms).
-- Target delay (180..1200 ms).
-- Up to 10 ordered, enabled/disabled TAP actions with normalized X/Y coordinates and optional per-action delay (0 or 100..5000 ms; 0 uses the profile default).
+- Click interval (50..1000 ms).
+- Target delay (50..1200 ms).
+- Up to 10 ordered, enabled/disabled TAP actions with normalized X/Y coordinates and optional per-action delay (0 or 50..5000 ms; 0 uses the profile default).
 
 ## Storage
 Profiles are stored as JSON in the app's private files directory in `application_profiles.json`. The repository has a schema version and supports create/update, list, delete, and duplicate. Duplicate profiles receive new profile and action IDs; profiles may share a package name.

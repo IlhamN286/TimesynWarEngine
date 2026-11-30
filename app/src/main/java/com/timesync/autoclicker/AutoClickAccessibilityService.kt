@@ -35,7 +35,6 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.Random
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -47,7 +46,6 @@ class AutoClickAccessibilityService : AccessibilityService() {
     companion object {
         var instance: AutoClickAccessibilityService? = null
         @Volatile var ntpOffsetMs: Long = 0L
-        @Volatile var dynamicPingLeadMs: Long = 45L
         private const val CHANNEL_ID = "timesyn_secure_service"
         private const val NOTIF_ID = 3003
         private const val PREFS_NAME = "timesyn_war_prefs"
@@ -72,11 +70,10 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val clockHandler = Handler(Looper.getMainLooper())
-    private val random = Random()
 
     private val isScheduled = AtomicBoolean(false)
     private val isExecuting = AtomicBoolean(false)
-    private val pingCalibratedThisRun = AtomicBoolean(false)
+    private val gestureInFlight = AtomicBoolean(false)
 
     private var anchorTargetElapsedMs: Long = 0L
     private var executionMode = MODE_SHIPPING_REFRESH
@@ -232,16 +229,15 @@ class AutoClickAccessibilityService : AccessibilityService() {
         promoteToForeground()
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val atomicNow = System.currentTimeMillis() + ntpOffsetMs
-        val deltaFromNowMs = (scheduledEpochMs - atomicNow).coerceAtLeast(1000L)
+        val atomicNow = NtpTimeSync.currentTimeMillis()
+        val deltaFromNowMs = (scheduledEpochMs - atomicNow).coerceAtLeast(0L)
         anchorTargetElapsedMs = SystemClock.elapsedRealtime() + deltaFromNowMs
 
         executionMode = mode
-        refreshDelayMs = customRefreshDelayMs.coerceIn(180L, 1200L)
+        refreshDelayMs = customRefreshDelayMs.coerceIn(50L, 1200L)
         this.executionOffsetMs = executionOffsetMs.coerceIn(-500L, 500L)
-        this.clickIntervalMs = clickIntervalMs.coerceIn(180L, 1000L)
+        this.clickIntervalMs = clickIntervalMs.coerceIn(50L, 1000L)
         autoStopOnPageChange = enableAutoStop
-        pingCalibratedThisRun.set(false)
 
         val sw = resources.displayMetrics.widthPixels
         val sh = resources.displayMetrics.heightPixels
@@ -325,7 +321,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
         statusTextRef = statusText
 
-        val delayPresets = listOf(220L, 320L, 420L, 550L)
+        val delayPresets = listOf(50L, 75L, 100L, 125L, 150L, 180L, 220L, 320L, 420L, 550L)
         var presetIdx = delayPresets.indexOf(refreshDelayMs).let { if (it >= 0) it else 1 }
         val btnDelay = createPillButton("${refreshDelayMs}ms", "#334155").apply {
             setOnClickListener {
@@ -351,8 +347,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
             }
             if (isScheduled.compareAndSet(false, true)) {
                 isExecuting.set(false)
-                pingCalibratedThisRun.set(false)
-                handler.removeCallbacksAndMessages(null)
+                        handler.removeCallbacksAndMessages(null)
                 try {
                     initialWindowClass = rootInActiveWindow?.className?.toString()
                 } catch (_: Exception) {
@@ -476,7 +471,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
             override fun run() {
                 val tv = floatingClockView ?: return
                 if (!tv.isAttachedToWindow) return
-                val nowMs = System.currentTimeMillis() + ntpOffsetMs
+                val nowMs = NtpTimeSync.currentTimeMillis()
                 val tenths = (nowMs % 1000L) / 100L
                 val timeStr = clockFormat.format(Date(nowMs))
                 tv.text = "$timeStr.$tenths"
@@ -707,15 +702,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 val nowElapsed = SystemClock.elapsedRealtime()
                 val rawRemaining = anchorTargetElapsedMs - nowElapsed
 
-                if (activeProfile == null && rawRemaining in 4500L..5600L &&
-                    pingCalibratedThisRun.compareAndSet(false, true)
-                ) {
-                    calibrateShopeeTtfbAndWarmup()
-                }
-
-                // Custom profiles use their own timing values and do not run the Shopee warm-up request.
-                val networkLead = if (activeProfile == null) dynamicPingLeadMs else 0L
-                val effectiveRemaining = rawRemaining - networkLead - executionOffsetMs
+                // Positive execution offset means dispatch earlier. The target is anchored
+                // to elapsedRealtime, so wall-clock adjustments cannot move an armed session.
+                val effectiveRemaining = rawRemaining - executionOffsetMs
 
                 if (effectiveRemaining <= 0L) {
                     if (isScheduled.compareAndSet(true, false)) {
@@ -740,35 +729,6 @@ class AutoClickAccessibilityService : AccessibilityService() {
         handler.post(ticker)
     }
 
-    private fun calibrateShopeeTtfbAndWarmup() {
-        thread {
-            try {
-                val samples = mutableListOf<Long>()
-                repeat(3) {
-                    val t0 = SystemClock.elapsedRealtime()
-                    val conn = (URL("https://shopee.co.id/api/v4/pages/get_homepage_category_list").openConnection() as HttpURLConnection).apply {
-                        requestMethod = "HEAD"
-                        useCaches = false
-                        setRequestProperty("Cache-Control", "no-cache, no-store")
-                        setRequestProperty("Connection", "close")
-                        connectTimeout = 1200
-                        readTimeout = 1200
-                    }
-                    val code = conn.responseCode
-                    conn.disconnect()
-                    if (code in 200..499) {
-                        samples.add(SystemClock.elapsedRealtime() - t0)
-                    }
-                }
-                if (samples.isNotEmpty()) {
-                    samples.sort()
-                    val medianRtt = samples[samples.size / 2]
-                    dynamicPingLeadMs = ((medianRtt / 2) + 12L).coerceIn(20L, 150L)
-                }
-            } catch (_: Exception) { }
-        }
-    }
-
     private fun executeFlashSaleSequence(statusText: TextView) {
         hideTargetOverlaysForClick()
 
@@ -782,6 +742,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
         if (target2View != null) {
             val maxOrderLoops = 20
             var loopCount = 0
+            var nextTapElapsedMs = SystemClock.elapsedRealtime() + refreshDelayMs
 
             val orderBurstRunnable = object : Runnable {
                 override fun run() {
@@ -789,32 +750,57 @@ class AutoClickAccessibilityService : AccessibilityService() {
                         stopExecution("SELESAI")
                         return
                     }
+                    val now = SystemClock.elapsedRealtime()
+                    if (gestureInFlight.get()) {
+                        handler.postDelayed(this, 1L)
+                        return
+                    }
+                    val waitMs = nextTapElapsedMs - now
+                    if (waitMs > 0L) {
+                        handler.postDelayed(this, waitMs)
+                        return
+                    }
+
                     loopCount++
                     statusText.text = "ORDER #$loopCount"
                     performHybridTap(
                         params = target2Params,
                         fallbackKeywords = listOf("Buat Pesanan", "Checkout", "Bayar Sekarang")
                     )
-                    handler.postDelayed(this, clickIntervalMs)
+                    nextTapElapsedMs = SystemClock.elapsedRealtime() + clickIntervalMs
+                    handler.postDelayed(this, (nextTapElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                 }
             }
 
             handler.postDelayed(orderBurstRunnable, refreshDelayMs)
         } else {
             var singleLoop = 0
+            var nextTapElapsedMs = SystemClock.elapsedRealtime() + clickIntervalMs
             val singleBurstRunnable = object : Runnable {
                 override fun run() {
                     if (!isExecuting.get() || singleLoop >= 12) {
                         stopExecution("SELESAI")
                         return
                     }
+                    val now = SystemClock.elapsedRealtime()
+                    if (gestureInFlight.get()) {
+                        handler.postDelayed(this, 1L)
+                        return
+                    }
+                    val waitMs = nextTapElapsedMs - now
+                    if (waitMs > 0L) {
+                        handler.postDelayed(this, waitMs)
+                        return
+                    }
+
                     singleLoop++
                     statusText.text = "TAP #$singleLoop"
                     performHybridTap(
                         params = target1Params,
                         fallbackKeywords = listOf("Buat Pesanan", "Konfirmasi", "Beli Sekarang")
                     )
-                    handler.postDelayed(this, clickIntervalMs)
+                    nextTapElapsedMs = SystemClock.elapsedRealtime() + clickIntervalMs
+                    handler.postDelayed(this, (nextTapElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
                 }
             }
             handler.postDelayed(singleBurstRunnable, clickIntervalMs)
@@ -826,71 +812,73 @@ class AutoClickAccessibilityService : AccessibilityService() {
         fallbackKeywords: List<String>,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
+        if (!gestureInFlight.compareAndSet(false, true)) {
+            onResult?.invoke(false, "BUSY")
+            return
+        }
+
         val sw = resources.displayMetrics.widthPixels.toFloat()
         val sh = resources.displayMetrics.heightPixels.toFloat()
         val safeMargin = dp(10).toFloat()
-
         val halfSize = dp(54) / 2f
         val statusBarOffset = getStatusBarHeight().toFloat()
+        val cx = (params.x.toFloat() + halfSize)
+            .coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
+        val cy = (params.y.toFloat() + halfSize)
+            .coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
 
-        val rawX = params.x.toFloat() + halfSize
-        val rawY = params.y.toFloat() + halfSize
-
-        val cx = rawX.coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
-        val cy = rawY.coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
-
-        // JALUR 1: Direct Accessibility Node Click (Dengan Prioritas Popup-First)
-        var nodeClicked = false
-        var popupDismissed = false
-        try {
-            val root = rootInActiveWindow
-            if (root != null) {
-                // PRIORITAS 0: Tutup popup error Shopee ("Coba Lagi", "OK", "Mengerti") lebih dulu
-                popupDismissed = clickNodeByExactText(root, listOf("Coba Lagi", "OK", "Mengerti"))
-                if (popupDismissed) {
-                    nodeClicked = true
-                } else {
-                    nodeClicked = clickNodeAtCoordinate(root, cx.toInt(), cy.toInt()) ||
-                        clickNodeAtCoordinate(root, cx.toInt(), (cy + statusBarOffset).toInt()) ||
-                        clickNodeByKeywords(root, fallbackKeywords)
-                }
+        fun tryAccessibilityFallback(): Boolean {
+            return try {
+                val root = rootInActiveWindow ?: return false
+                clickNodeAtCoordinate(root, cx.toInt(), cy.toInt()) ||
+                    clickNodeAtCoordinate(root, cx.toInt(), (cy + statusBarOffset).toInt()) ||
+                    clickNodeByKeywords(root, fallbackKeywords)
+            } catch (_: Exception) {
+                false
             }
-        } catch (_: Exception) { }
+        }
 
-        // JALUR 2: Hardware Touch Gesture (dispatchGesture)
         try {
-            val jitterX = (random.nextGaussian() * 1.1).toFloat().coerceIn(-2.0f, 2.0f)
-            val jitterY = (random.nextGaussian() * 1.1).toFloat().coerceIn(-2.0f, 2.0f)
-            val duration = (42L + (random.nextGaussian() * 5).toLong()).coerceIn(34L, 54L)
+            // Popup-first guard is the only node action before the timed touch.
+            // Normal coordinate/node traversal is deferred until dispatch fails,
+            // avoiding extra work before the time-critical gesture and preventing
+            // the previous node-click + gesture double activation.
+            val root = rootInActiveWindow
+            if (root != null && clickNodeByExactText(root, listOf("Coba Lagi", "OK", "Mengerti"))) {
+                gestureInFlight.set(false)
+                onResult?.invoke(true, "POPUP_OK")
+                return
+            }
 
-            val gx = (cx + jitterX).coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
-            val gy = (cy + jitterY).coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
-
-            val path = Path().apply { moveTo(gx, gy) }
+            val path = Path().apply { moveTo(cx, cy) }
             val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 35L))
                 .build()
 
             val callback = object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
-                    val tag = when {
-                        popupDismissed -> "POPUP_OK"
-                        nodeClicked -> "HYBRID"
-                        else -> "GESTURE"
-                    }
-                    onResult?.invoke(true, tag)
+                    gestureInFlight.set(false)
+                    onResult?.invoke(true, "GESTURE")
                 }
+
                 override fun onCancelled(gestureDescription: GestureDescription?) {
-                    onResult?.invoke(nodeClicked, if (nodeClicked) "NODE" else "CANCEL")
+                    val fallbackClicked = tryAccessibilityFallback()
+                    gestureInFlight.set(false)
+                    onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "CANCEL")
                 }
             }
 
-            val dispatched = dispatchGesture(gesture, callback, handler)
+            // Default callback looper is not cleared by STOP's pending-loop cleanup.
+            val dispatched = dispatchGesture(gesture, callback, null)
             if (!dispatched) {
-                onResult?.invoke(nodeClicked, if (nodeClicked) "NODE" else "NO_DISP")
+                val fallbackClicked = tryAccessibilityFallback()
+                gestureInFlight.set(false)
+                onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "NO_DISP")
             }
         } catch (_: Exception) {
-            onResult?.invoke(nodeClicked, if (nodeClicked) "NODE" else "ERR")
+            val fallbackClicked = tryAccessibilityFallback()
+            gestureInFlight.set(false)
+            onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "ERR")
         }
     }
 

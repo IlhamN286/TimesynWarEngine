@@ -18,7 +18,7 @@ internal data class DelayCalibrationResult(
 )
 
 internal object DelayCalibrationMath {
-    const val MIN_DELAY_MS = 180L
+    const val MIN_DELAY_MS = 50L
     const val MAX_DELAY_MS = 1200L
     private const val MIN_RECOMMENDED_DELAY_MS = 320L
     private const val DELAY_STEP_MS = 20L

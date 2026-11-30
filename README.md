@@ -1,6 +1,15 @@
 # Timesyn War Engine
 
-Android application project (v4.1).
+Android application project (v4.5-WarEdition).
+
+## Precision timing update (4.5)
+
+- NTP synchronization uses independent BMKG, Cloudflare, and NIST providers; at least two providers must agree within 100 ms. A fresh GNSS fix is an optional cross-check (only when fine-location permission is already granted); manual comparison reference: time.is/id/Indonesia.
+- The corrected clock is anchored to Android `elapsedRealtime`, so later wall-clock changes do not move an armed target.
+- WAR is blocked when a valid NTP quorum is unavailable, the optional GNSS check disagrees by more than 500 ms, or the last sync is older than 15 minutes.
+- Target 1 → Target 2 delay is configurable from 50–1200 ms; repeated click interval is configurable from 50–1000 ms.
+- Repeated taps are scheduled start-to-start against monotonic time and wait for the previous Accessibility gesture to finish, preventing overlapping dispatches.
+- Safe calibration remains conservative (recommended delay floor 320 ms); 50 ms is an explicit manual setting, not a promise of 50 ms physical-device response.
 
 ## Project setup
 
