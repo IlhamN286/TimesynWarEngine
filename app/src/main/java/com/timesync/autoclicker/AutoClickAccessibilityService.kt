@@ -35,7 +35,6 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.Random
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -71,7 +70,6 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val clockHandler = Handler(Looper.getMainLooper())
-    private val random = Random()
 
     private val isScheduled = AtomicBoolean(false)
     private val isExecuting = AtomicBoolean(false)
@@ -822,75 +820,65 @@ class AutoClickAccessibilityService : AccessibilityService() {
         val sw = resources.displayMetrics.widthPixels.toFloat()
         val sh = resources.displayMetrics.heightPixels.toFloat()
         val safeMargin = dp(10).toFloat()
-
         val halfSize = dp(54) / 2f
         val statusBarOffset = getStatusBarHeight().toFloat()
+        val cx = (params.x.toFloat() + halfSize)
+            .coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
+        val cy = (params.y.toFloat() + halfSize)
+            .coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
 
-        val rawX = params.x.toFloat() + halfSize
-        val rawY = params.y.toFloat() + halfSize
-
-        val cx = rawX.coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
-        val cy = rawY.coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
-
-        // JALUR 1: Direct Accessibility Node Click (Dengan Prioritas Popup-First)
-        var nodeClicked = false
-        var popupDismissed = false
-        try {
-            val root = rootInActiveWindow
-            if (root != null) {
-                // PRIORITAS 0: Tutup popup error Shopee ("Coba Lagi", "OK", "Mengerti") lebih dulu
-                popupDismissed = clickNodeByExactText(root, listOf("Coba Lagi", "OK", "Mengerti"))
-                if (popupDismissed) {
-                    nodeClicked = true
-                } else {
-                    nodeClicked = clickNodeAtCoordinate(root, cx.toInt(), cy.toInt()) ||
-                        clickNodeAtCoordinate(root, cx.toInt(), (cy + statusBarOffset).toInt()) ||
-                        clickNodeByKeywords(root, fallbackKeywords)
-                }
+        fun tryAccessibilityFallback(): Boolean {
+            return try {
+                val root = rootInActiveWindow ?: return false
+                clickNodeAtCoordinate(root, cx.toInt(), cy.toInt()) ||
+                    clickNodeAtCoordinate(root, cx.toInt(), (cy + statusBarOffset).toInt()) ||
+                    clickNodeByKeywords(root, fallbackKeywords)
+            } catch (_: Exception) {
+                false
             }
-        } catch (_: Exception) { }
+        }
 
-        // JALUR 2: Hardware Touch Gesture (dispatchGesture)
         try {
-            val jitterX = (random.nextGaussian() * 1.1).toFloat().coerceIn(-2.0f, 2.0f)
-            val jitterY = (random.nextGaussian() * 1.1).toFloat().coerceIn(-2.0f, 2.0f)
-            // Keep the touch stroke shorter than the 50 ms minimum start-to-start interval.
-            val duration = 35L
+            // Popup-first guard is the only node action before the timed touch.
+            // Normal coordinate/node traversal is deferred until dispatch fails,
+            // avoiding extra work before the time-critical gesture and preventing
+            // the previous node-click + gesture double activation.
+            val root = rootInActiveWindow
+            if (root != null && clickNodeByExactText(root, listOf("Coba Lagi", "OK", "Mengerti"))) {
+                gestureInFlight.set(false)
+                onResult?.invoke(true, "POPUP_OK")
+                return
+            }
 
-            val gx = (cx + jitterX).coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
-            val gy = (cy + jitterY).coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
-
-            val path = Path().apply { moveTo(gx, gy) }
+            val path = Path().apply { moveTo(cx, cy) }
             val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 35L))
                 .build()
 
             val callback = object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     gestureInFlight.set(false)
-                    val tag = when {
-                        popupDismissed -> "POPUP_OK"
-                        nodeClicked -> "HYBRID"
-                        else -> "GESTURE"
-                    }
-                    onResult?.invoke(true, tag)
+                    onResult?.invoke(true, "GESTURE")
                 }
+
                 override fun onCancelled(gestureDescription: GestureDescription?) {
+                    val fallbackClicked = tryAccessibilityFallback()
                     gestureInFlight.set(false)
-                    onResult?.invoke(nodeClicked, if (nodeClicked) "NODE" else "CANCEL")
+                    onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "CANCEL")
                 }
             }
 
-            // Keep completion callbacks outside handler.removeCallbacksAndMessages(),
-            // which is used by STOP to clear pending loop tasks.
+            // Default callback looper is not cleared by STOP's pending-loop cleanup.
             val dispatched = dispatchGesture(gesture, callback, null)
             if (!dispatched) {
+                val fallbackClicked = tryAccessibilityFallback()
                 gestureInFlight.set(false)
-                onResult?.invoke(nodeClicked, if (nodeClicked) "NODE" else "NO_DISP")
+                onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "NO_DISP")
             }
         } catch (_: Exception) {
+            val fallbackClicked = tryAccessibilityFallback()
             gestureInFlight.set(false)
-            onResult?.invoke(nodeClicked, if (nodeClicked) "NODE" else "ERR")
+            onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "ERR")
         }
     }
 
