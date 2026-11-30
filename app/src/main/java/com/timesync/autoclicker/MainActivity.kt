@@ -69,7 +69,7 @@ class MainActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
         }
         val tvSub = TextView(this).apply {
-            text = "v4.5 • NTP Precision + 50ms Timing + Application Profiles"
+            text = "v4.5.1 • Gesture Diagnostics + HyperOS Compatibility"
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 12f
             setPadding(0, dp(2), 0, dp(16))
@@ -392,12 +392,13 @@ class MainActivity : AppCompatActivity() {
         tvOverlayStatus.setTextColor(Color.parseColor(if (overlayOk) "#4ADE80" else "#F87171"))
 
         val accessOk = isAccessibilityEnabled()
-        tvAccessStatus.text = if (accessOk) {
-            "• Layanan Aksesibilitas: AKTIF"
-        } else {
-            "• Layanan Aksesibilitas: BELUM AKTIF"
+        val serviceConnected = AutoClickAccessibilityService.instance != null
+        tvAccessStatus.text = when {
+            serviceConnected -> "• Aksesibilitas: AKTIF • Service TERHUBUNG"
+            accessOk -> "• Aksesibilitas: ON • Service BELUM TERHUBUNG (coba matikan/aktifkan ulang)"
+            else -> "• Layanan Aksesibilitas: BELUM AKTIF"
         }
-        tvAccessStatus.setTextColor(Color.parseColor(if (accessOk) "#4ADE80" else "#F87171"))
+        tvAccessStatus.setTextColor(Color.parseColor(if (serviceConnected) "#4ADE80" else "#F87171"))
     }
 
     private fun isAccessibilityEnabled(): Boolean {

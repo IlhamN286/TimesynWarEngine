@@ -11,8 +11,8 @@ android {
         applicationId = "com.timesync.autoclicker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "4.5-WarEdition"
+        versionCode = 10
+        versionName = "4.5.1-WarEdition"
     }
 
     buildTypes {

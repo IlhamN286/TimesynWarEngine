@@ -2,9 +2,9 @@ name: Build Timesyn War Engine APK
 
 on:
   push:
-    branches: [ main, master, "setup/**", "feature/**" ]
+    branches: [ main, master, "setup/**", "feature/**", "fix/**" ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, "feature/**" ]
   workflow_dispatch:
 
 jobs:
