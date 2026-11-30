@@ -80,7 +80,7 @@ class MainActivity : AppCompatActivity() {
         // Card 1: Jam Atomik WIB
         val clockCard = createCard().apply {
             tvAtomicClock = TextView(this@MainActivity).apply {
-                text = "00:00:00.0"
+                text = "00:00:00:000"
                 setTextColor(Color.parseColor("#4ADE80"))
                 textSize = 30f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity() {
             }
             val btnResync = createActionButton("SINKRON ULANG WAKTU SERVER", "#1E293B", "#38BDF8").apply {
                 setOnClickListener {
-                    tvSyncStatus.text = "Mengkalibrasi NTP & RTT Shopee..."
+                    tvSyncStatus.text = "Menyinkronkan quorum NTP (BMKG / Cloudflare / NIST)..."
                     NtpTimeSync.syncNow { offset, rtt, ok ->
                         runOnUiThread {
                             tvSyncStatus.text = if (ok) {
@@ -373,7 +373,7 @@ class MainActivity : AppCompatActivity() {
             override fun run() {
                 val now = NtpTimeSync.currentTimeMillis()
                 tvAtomicClock.text = clockFmt.format(Date(now)) + " WIB"
-                uiHandler.postDelayed(this, 80L)
+                uiHandler.postDelayed(this, 33L)
             }
         }
         uiHandler.post(r)
