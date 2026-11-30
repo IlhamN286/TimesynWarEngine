@@ -1,4 +1,4 @@
-# TimesynWarEngine 4.5 — NTP Precision and 50 ms Timing Test
+# TimesynWarEngine 4.5.1 — HyperOS Gesture Diagnostics
 
 Target device: Tecno Pova, Android 15.
 
@@ -39,3 +39,12 @@ Record:
 - Android version, device model, network type, and any status/error message.
 
 Important: 50 ms is a requested scheduling interval, not a guarantee that Android physically delivers a tap exactly every 50 ms. Never run this checklist against a real checkout, payment, or purchase action.
+
+## Xiaomi / HyperOS gesture diagnosis (4.5.1)
+- [ ] Confirm MainActivity reports Accessibility ON and Service TERHUBUNG; if ON but disconnected, toggle the service off/on and reopen the app.
+- [ ] Open the floating overlay and press TES on a harmless test surface (never a purchase/payment button).
+- [ ] Record the displayed result: GESTURE_OK, NODE_FALLBACK, DISPATCH_REJECTED, CANCELLED, CALLBACK_TIMEOUT, or EXCEPTION.
+- [ ] Capture Logcat entries tagged `TWE_GESTURE`; they include captured screen coordinates, dispatch acceptance, callback outcome, and timeout.
+- [ ] Confirm the tap point recorded in Logcat matches the center of the visible crosshair on screen.
+- [ ] Verify a missing callback releases the in-flight lock after 1.5 seconds and does not send an automatic second tap.
+- [ ] Verify TES reports success only when both T1 and T2 report success.
