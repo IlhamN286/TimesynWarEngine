@@ -183,8 +183,8 @@ class ApplicationProfilesActivity : Activity() {
         val pkg = field(existing?.packageName.orEmpty(), "Package name, contoh com.example.app")
         val target = field(existing?.timing?.targetTime ?: "20:00:00:000", "Target HH:mm:ss:SSS")
         val offset = field((existing?.timing?.executionOffsetMs ?: 0).toString(), "Execution Offset -500..500 ms", true)
-        val interval = field((existing?.timing?.clickIntervalMs ?: 250L).toString(), "Click Interval 180..1000 ms", true)
-        val delay = field((existing?.timing?.refreshDelayMs ?: 320L).toString(), "Delay Target 180..1200 ms", true)
+        val interval = field((existing?.timing?.clickIntervalMs ?: 250L).toString(), "Click Interval 50..1000 ms", true)
+        val delay = field((existing?.timing?.refreshDelayMs ?: 320L).toString(), "Delay Target 50..1200 ms", true)
         val pickApp = Button(this).apply {
             text = "PILIH DARI APLIKASI TERPASANG"
             setOnClickListener {
