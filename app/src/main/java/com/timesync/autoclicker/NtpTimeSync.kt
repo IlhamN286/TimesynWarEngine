@@ -175,6 +175,9 @@ object NtpTimeSync {
                 val responsePacket = DatagramPacket(response, response.size)
                 socket.receive(responsePacket)
                 require(responsePacket.length >= PACKET_SIZE) { "Paket NTP terlalu pendek dari $host" }
+                require(responsePacket.address == address && responsePacket.port == NTP_PORT) {
+                    "Sumber respons NTP tidak cocok dari $host"
+                }
 
                 val roundTripMs = (SystemClock.elapsedRealtime() - t1ElapsedMs).coerceAtLeast(0L)
                 require((0 until 8).all { response[24 + it] == request[40 + it] }) {
