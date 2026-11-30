@@ -100,8 +100,9 @@ object NtpTimeSync {
                 }
 
                 val medianRtt = TimeSyncMath.medianAverage(valid.mapNotNull { it.sample?.roundTripMs }) ?: -1L
+                val correctedWallNow = System.currentTimeMillis() + medianOffset
                 val elapsedNow = SystemClock.elapsedRealtime()
-                baseServerEpochMs = System.currentTimeMillis() + medianOffset
+                baseServerEpochMs = correctedWallNow
                 baseElapsedRealtimeMs = elapsedNow
                 AutoClickAccessibilityService.ntpOffsetMs = medianOffset
                 lastRoundTripMs = medianRtt
