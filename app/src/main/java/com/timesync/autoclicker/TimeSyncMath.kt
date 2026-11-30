@@ -45,7 +45,7 @@ internal object TimeSyncMath {
             (packet[offset + 7].toLong() and 0xffL)
         val unixSeconds = seconds - NTP_EPOCH_OFFSET_SECONDS
         if (unixSeconds < 0L) return null
-        return unixSeconds * 1_000L + ((fraction * 1_000L) ushr 32)
+        return unixSeconds * 1_000L + ((fraction * 1_000L + 0x8000_0000L) ushr 32)
     }
 
     /** Write a client transmit timestamp into an NTP packet. */
