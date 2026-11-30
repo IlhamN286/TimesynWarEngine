@@ -6,7 +6,10 @@ Target device: Tecno Pova, Android 15.
 - [ ] Start the app with internet access and wait for NTP sync to finish.
 - [ ] Confirm the status reports a valid quorum with at least two independent providers.
 - [ ] Confirm offset and RTT are displayed.
-- [ ] Compare WIB clock against an independent trusted time reference; record observed difference.
+- [ ] Compare WIB clock against the manual reference `https://time.is/id/Indonesia`; record observed difference.
+- [ ] Without fine-location permission, confirm NTP quorum still succeeds and GNSS is reported as unavailable (no location prompt should appear).
+- [ ] If fine-location permission is deliberately granted and a fresh GPS fix exists, confirm GNSS is used only as a cross-check.
+- [ ] If NTP and fresh GNSS differ by more than 500 ms, confirm sync is rejected.
 - [ ] Disable internet and try to sync again; confirm the app reports failure and does not claim a fresh sync.
 - [ ] Confirm WAR cannot be armed after failed sync or after the 15-minute sync-validity window expires.
 - [ ] Change device wall clock after a successful sync; confirm the running monotonic countdown does not jump.
