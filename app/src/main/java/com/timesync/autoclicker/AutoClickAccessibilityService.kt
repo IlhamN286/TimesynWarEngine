@@ -911,10 +911,11 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 override fun onCancelled(gestureDescription: GestureDescription?) {
                     if (!callbackResolved.compareAndSet(false, true)) return
                     gestureCallbackHandler.removeCallbacks(timeout)
-                    val fallbackClicked = tryAccessibilityFallback()
+                    // A cancelled gesture may have partially reached the target; never
+                    // issue a second click automatically because that could double-activate.
                     gestureInFlight.set(false)
-                    Log.w("TWE_GESTURE", "gesture_cancelled fallback=$fallbackClicked x=${cx.toInt()} y=${cy.toInt()}")
-                    onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "CANCELLED")
+                    Log.w("TWE_GESTURE", "gesture_cancelled x=${cx.toInt()} y=${cy.toInt()}")
+                    onResult?.invoke(false, "CANCELLED")
                 }
             }
 
@@ -932,10 +933,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 gestureCallbackHandler.postDelayed(timeout, 1500L)
             }
         } catch (error: Exception) {
-            val fallbackClicked = tryAccessibilityFallback()
             gestureInFlight.set(false)
-            Log.e("TWE_GESTURE", "dispatch_exception fallback=$fallbackClicked", error)
-            onResult?.invoke(fallbackClicked, if (fallbackClicked) "NODE_FALLBACK" else "EXCEPTION")
+            Log.e("TWE_GESTURE", "dispatch_exception", error)
+            onResult?.invoke(false, "EXCEPTION")
         }
     }
 
