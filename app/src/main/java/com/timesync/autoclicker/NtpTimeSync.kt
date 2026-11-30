@@ -1,61 +1,176 @@
 package com.timesync.autoclicker
 
 import android.os.SystemClock
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
+/**
+ * High-resolution clock synchronization using independent NTP providers.
+ *
+ * The corrected wall-clock instant is anchored to elapsedRealtime so subsequent
+ * scheduling is monotonic and is not affected by wall-clock changes.
+ */
 object NtpTimeSync {
+    private const val NTP_PORT = 123
+    private const val PACKET_SIZE = 48
+    private const val SOCKET_TIMEOUT_MS = 1_800
+    private const val MAX_ACCEPTED_RTT_MS = 2_000L
+    private const val MAX_OFFSET_SPREAD_MS = 100L
+    private const val MAX_ABSOLUTE_OFFSET_MS = 60_000L
+    private const val MAX_SYNC_AGE_MS = 15L * 60L * 1_000L
 
-    private val endpoints = listOf(
-        "https://shopee.co.id",
-        "https://www.google.com/generate_204",
-        "https://time.is"
+    private val ntpHosts = listOf(
+        "ntp.bmkg.go.id",
+        "time.cloudflare.com",
+        "time.nist.gov"
     )
 
-    fun syncNow(onComplete: ((offsetMs: Long, rttMs: Long, ok: Boolean) -> Unit)? = null) {
-        thread {
-            val offsets = mutableListOf<Long>()
-            val rtts = mutableListOf<Long>()
+    private data class Sample(val offsetMs: Long, val roundTripMs: Long)
+    private data class Probe(val host: String, val sample: Sample?, val error: String?)
 
-            for (ep in endpoints) {
-                try {
-                    val t0 = SystemClock.elapsedRealtime()
-                    val conn = (URL(ep).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "HEAD"
-                        useCaches = false
-                        setRequestProperty("Cache-Control", "no-cache, no-store")
-                        setRequestProperty("Connection", "close")
-                        connectTimeout = 2000
-                        readTimeout = 2000
-                    }
-                    conn.connect()
-                    val t1 = SystemClock.elapsedRealtime()
-                    val dateHeader = conn.getHeaderField("Date")
-                    conn.disconnect()
+    @Volatile private var baseServerEpochMs = System.currentTimeMillis()
+    @Volatile private var baseElapsedRealtimeMs = SystemClock.elapsedRealtime()
+    @Volatile private var syncReadyFlag = false
+    @Volatile private var lastSuccessfulSyncElapsedMs = 0L
 
-                    val serverDateMs = TimeSyncMath.parseHttpDate(dateHeader)
-                    if (serverDateMs != null) {
-                        val rtt = (t1 - t0).coerceAtLeast(1L)
-                        offsets.add(TimeSyncMath.estimateOffset(
-                            serverDateMs,
-                            rtt,
-                            System.currentTimeMillis()
-                        ))
-                        rtts.add(rtt)
-                    }
-                } catch (_: Exception) { }
+    @Volatile var lastRoundTripMs: Long = -1L
+        private set
+
+    @Volatile var lastSyncDetail: String = "Belum sinkron"
+        private set
+
+    val isSyncReady: Boolean
+        get() {
+            if (syncReadyFlag &&
+                SystemClock.elapsedRealtime() - lastSuccessfulSyncElapsedMs > MAX_SYNC_AGE_MS
+            ) {
+                syncReadyFlag = false
+                lastSyncDetail = "Sinkronisasi kedaluwarsa; lakukan sinkron ulang"
             }
+            return syncReadyFlag
+        }
 
-            if (offsets.isNotEmpty()) {
-                val medianOffset = TimeSyncMath.median(offsets) ?: 0L
-                val medianRtt = TimeSyncMath.median(rtts) ?: 0L
+    fun currentTimeMillis(): Long =
+        baseServerEpochMs + (SystemClock.elapsedRealtime() - baseElapsedRealtimeMs)
+
+    fun syncNow(onComplete: ((offsetMs: Long, rttMs: Long, ok: Boolean) -> Unit)? = null) {
+        thread(name = "timesyn-ntp-sync") {
+            try {
+                // One initial sample from each independent provider.
+                val probes = ntpHosts.map { queryNtp(it) }.toMutableList()
+
+                // Repeat only hosts that responded. Retries improve resilience but
+                // never count as additional independent providers in the quorum.
+                val respondingHosts = probes.filter { it.sample != null }.map { it.host }.distinct()
+                respondingHosts.forEach { host -> probes += queryNtp(host) }
+
+                val valid = probes.filter {
+                    it.sample != null && it.sample.roundTripMs in 0L..MAX_ACCEPTED_RTT_MS
+                }
+                val perProviderOffsets = valid.groupBy { it.host }.mapValues { (_, samples) ->
+                    TimeSyncMath.medianAverage(samples.mapNotNull { it.sample?.offsetMs })!!
+                }
+                val independentHosts = perProviderOffsets.keys
+                if (independentHosts.size < 2) {
+                    val failures = probes.filter { it.sample == null }
+                        .joinToString("; ") { "${it.host}: ${it.error ?: "tidak merespons"}" }
+                    throw IllegalStateException(
+                        "Quorum NTP gagal: hanya ${independentHosts.size}/3 sumber independen valid. " +
+                            failures.ifBlank { "Diperlukan minimal dua server NTP." }
+                    )
+                }
+
+                val offsets = perProviderOffsets.values.sorted()
+                val spread = offsets.last() - offsets.first()
+                if (spread > MAX_OFFSET_SPREAD_MS) {
+                    throw IllegalStateException(
+                        "Sumber NTP berbeda ${spread} ms (batas ${MAX_OFFSET_SPREAD_MS} ms); sinkronisasi ditolak."
+                    )
+                }
+
+                val medianOffset = TimeSyncMath.medianAverage(offsets)
+                    ?: throw IllegalStateException("Sampel NTP kosong.")
+                if (abs(medianOffset) > MAX_ABSOLUTE_OFFSET_MS) {
+                    throw IllegalStateException(
+                        "Selisih jam perangkat terlalu besar (${medianOffset} ms); periksa jam sistem perangkat."
+                    )
+                }
+
+                val medianRtt = TimeSyncMath.medianAverage(valid.mapNotNull { it.sample?.roundTripMs }) ?: -1L
+                val elapsedNow = SystemClock.elapsedRealtime()
+                baseServerEpochMs = System.currentTimeMillis() + medianOffset
+                baseElapsedRealtimeMs = elapsedNow
                 AutoClickAccessibilityService.ntpOffsetMs = medianOffset
-                AutoClickAccessibilityService.dynamicPingLeadMs = TimeSyncMath.pingLead(medianRtt)
+                lastRoundTripMs = medianRtt
+                lastSuccessfulSyncElapsedMs = elapsedNow
+                syncReadyFlag = true
+                lastSyncDetail = "NTP quorum ${independentHosts.size}/3 • spread ${spread} ms"
                 onComplete?.invoke(medianOffset, medianRtt, true)
-            } else {
+            } catch (error: Exception) {
+                syncReadyFlag = false
+                lastSyncDetail = error.message ?: "Sinkronisasi NTP gagal"
                 onComplete?.invoke(AutoClickAccessibilityService.ntpOffsetMs, 0L, false)
             }
         }
+    }
+
+    private fun queryNtp(host: String): Probe {
+        val result = runCatching {
+            val address = InetAddress.getByName(host)
+            val request = ByteArray(PACKET_SIZE)
+            request[0] = 0x23 // LI=0, VN=4, client mode
+
+            DatagramSocket().use { socket ->
+                socket.soTimeout = SOCKET_TIMEOUT_MS
+                val t1WallMs = System.currentTimeMillis()
+                val t1ElapsedMs = SystemClock.elapsedRealtime()
+                TimeSyncMath.writeNtpTimestamp(request, 40, t1WallMs)
+                socket.send(DatagramPacket(request, request.size, address, NTP_PORT))
+
+                val response = ByteArray(PACKET_SIZE)
+                val responsePacket = DatagramPacket(response, response.size)
+                socket.receive(responsePacket)
+                require(responsePacket.length >= PACKET_SIZE) { "Paket NTP terlalu pendek dari $host" }
+
+                val roundTripMs = (SystemClock.elapsedRealtime() - t1ElapsedMs).coerceAtLeast(0L)
+                require((0 until 8).all { response[24 + it] == request[40 + it] }) {
+                    "Originate timestamp NTP tidak cocok dari $host"
+                }
+
+                val firstByte = response[0].toInt() and 0xff
+                val leapIndicator = (firstByte ushr 6) and 0x3
+                val mode = firstByte and 0x7
+                val stratum = response[1].toInt() and 0xff
+                require(leapIndicator != 3) { "Server NTP belum tersinkron dari $host" }
+                require(mode == 4 || mode == 5) { "Mode NTP tidak valid dari $host" }
+                require(stratum in 1..15) { "Stratum NTP tidak valid dari $host" }
+                require(roundTripMs <= MAX_ACCEPTED_RTT_MS) { "RTT NTP terlalu tinggi dari $host" }
+
+                val t2ServerReceiveMs = TimeSyncMath.readNtpTimestamp(response, 32)
+                    ?: throw IllegalStateException("Timestamp receive NTP tidak valid dari $host")
+                val t3ServerTransmitMs = TimeSyncMath.readNtpTimestamp(response, 40)
+                    ?: throw IllegalStateException("Timestamp transmit NTP tidak valid dari $host")
+                require(t3ServerTransmitMs >= t2ServerReceiveMs) {
+                    "Urutan timestamp NTP tidak valid dari $host"
+                }
+
+                // Derive T4 from monotonic RTT; do not use a second wall-clock read.
+                val t4ClientMs = t1WallMs + roundTripMs
+                val offset = TimeSyncMath.estimateNtpOffset(
+                    t1ClientMs = t1WallMs,
+                    t2ServerReceiveMs = t2ServerReceiveMs,
+                    t3ServerTransmitMs = t3ServerTransmitMs,
+                    t4ClientMs = t4ClientMs
+                )
+                Sample(offset, roundTripMs)
+            }
+        }
+        return result.fold(
+            onSuccess = { Probe(host, it, null) },
+            onFailure = { Probe(host, null, it.message ?: it.javaClass.simpleName) }
+        )
     }
 }
