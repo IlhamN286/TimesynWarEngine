@@ -1,4 +1,4 @@
-# TimesynWarEngine 4.5.1 — HyperOS Gesture Diagnostics
+# TimesynWarEngine 4.6.0 — Dynamic Screen Adaptation
 
 Primary reproduction device: Xiaomi 15T Pro (record exact HyperOS and Android versions). Regression device: Tecno Pova, Android 15.
 
@@ -48,3 +48,17 @@ Important: 50 ms is a requested scheduling interval, not a guarantee that Androi
 - [ ] Confirm the tap point recorded in Logcat matches the center of the visible crosshair on screen.
 - [ ] Verify a missing callback releases the in-flight lock after 1.5 seconds and does not send an automatic second tap.
 - [ ] Verify TES reports success only when both T1 and T2 report success.
+
+
+## Dynamic screen adaptation (4.6.0)
+- [ ] Test on at least two devices with different physical resolutions and display densities.
+- [ ] Confirm target markers can be dragged to the intended screen locations and remain centered on those locations.
+- [ ] Save target positions, restart the overlay, and confirm positions are restored proportionally rather than at the old pixel coordinates.
+- [ ] Confirm existing 4.5.1 pixel positions migrate to normalized positions without losing the user's approximate target placement.
+- [ ] Rotate the display where supported or change display size/resolution; confirm target markers are repositioned within the safe screen area.
+- [ ] Confirm target markers do not overlap the status bar, navigation bar, or display cutout after adaptation.
+- [ ] Confirm profile action points map proportionally to the safe screen area and remain in the expected relative locations.
+- [ ] Confirm Logcat tag `TWE_SCREEN` reports the safe bounds and display density after adaptation.
+- [ ] Re-run the Xiaomi 15T Pro gesture test and Tecno Pova Android 15 regression test.
+
+Compatibility note: Android 11+ uses WindowMetrics and system-bar/display-cutout insets. Android 8–10 uses real display metrics with status/navigation-bar dimension fallback; verify those devices physically because OEM navigation-bar placement can vary.
