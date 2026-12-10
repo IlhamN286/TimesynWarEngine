@@ -5,6 +5,7 @@ on:
     branches:
       - v3-complete
       - integration-war-test-spam-500ms
+      - integration/timesync-war-500ms-import
   workflow_dispatch:
 
 permissions:
