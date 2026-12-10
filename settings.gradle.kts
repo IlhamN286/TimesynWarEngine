@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "TimesynWarEngine"
+rootProject.name = "Timesync"
 include(":app")
