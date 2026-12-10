@@ -9,6 +9,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
@@ -27,6 +28,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
@@ -82,6 +84,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
     private var target1ScreenY = -1
     private var target2ScreenX = -1
     private var target2ScreenY = -1
+    private var lastKnownScreenArea: Rect? = null
 
     private var anchorTargetElapsedMs: Long = 0L
     private var executionMode = MODE_SHIPPING_REFRESH
@@ -225,6 +228,114 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    /**
+     * Returns screen coordinates that avoid system bars and display cutouts.
+     * Coordinates are in the same screen space used by getLocationOnScreen()
+     * and AccessibilityService.dispatchGesture().
+     */
+    private fun getSafeScreenArea(): Rect {
+        val bounds: Rect
+        val insets: android.graphics.Insets?
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = windowManager.currentWindowMetrics
+            bounds = Rect(metrics.bounds)
+            insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val displayMetrics = android.util.DisplayMetrics().also {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay.getRealMetrics(it)
+            }
+            bounds = Rect(0, 0, displayMetrics.widthPixels, displayMetrics.heightPixels)
+            val status = getStatusBarHeight()
+            val navId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            val nav = if (navId > 0) resources.getDimensionPixelSize(navId) else 0
+            insets = android.graphics.Insets.of(0, status, 0, nav)
+        }
+
+        val safe = Rect(
+            bounds.left + insets.left,
+            bounds.top + insets.top,
+            bounds.right - insets.right,
+            bounds.bottom - insets.bottom
+        )
+        if (safe.width() < dp(100) || safe.height() < dp(100)) return bounds
+        return safe
+    }
+
+    private fun normalizedPosition(prefs: android.content.SharedPreferences, key: String, mode: Int,
+                                   axis: String, area: Rect, defaultFraction: Float): Float {
+        val normalizedKey = "${key}_n${axis}_${mode}"
+        val legacyKey = "${key}_${axis}_${mode}"
+        val value = if (prefs.contains(normalizedKey)) {
+            prefs.getFloat(normalizedKey, defaultFraction)
+        } else {
+            val legacy = prefs.getInt(legacyKey, Int.MIN_VALUE)
+            val available = if (axis == "x") area.width() - dp(54) else area.height() - dp(54)
+            val origin = if (axis == "x") area.left else area.top
+            val migrated = if (legacy == Int.MIN_VALUE || available <= 0) defaultFraction
+                else ((legacy - origin).toFloat() / available).coerceIn(0f, 1f)
+            prefs.edit().putFloat(normalizedKey, migrated).apply()
+            migrated
+        }
+        return value.coerceIn(0f, 1f)
+    }
+
+    private fun targetPosition(area: Rect, fractionX: Float, fractionY: Float): Pair<Int, Int> {
+        val maxX = (area.right - area.left - dp(54)).coerceAtLeast(0)
+        val maxY = (area.bottom - area.top - dp(54)).coerceAtLeast(0)
+        return (area.left + fractionX * maxX).toInt() to (area.top + fractionY * maxY).toInt()
+    }
+
+    private fun saveNormalizedTargetPosition(prefs: android.content.SharedPreferences, key: String,
+                                             mode: Int, x: Int, y: Int) {
+        val area = getSafeScreenArea()
+        val maxX = (area.width() - dp(54)).coerceAtLeast(1)
+        val maxY = (area.height() - dp(54)).coerceAtLeast(1)
+        val nx = ((x - area.left).toFloat() / maxX).coerceIn(0f, 1f)
+        val ny = ((y - area.top).toFloat() / maxY).coerceIn(0f, 1f)
+        prefs.edit().putFloat("${key}_nx_${mode}", nx).putFloat("${key}_ny_${mode}", ny).apply()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        handler.postDelayed({ updateOverlayPositionsForCurrentScreen() }, 120L)
+    }
+
+    private fun updateOverlayPositionsForCurrentScreen() {
+        if (!::windowManager.isInitialized) return
+        val area = getSafeScreenArea()
+        if (lastKnownScreenArea == area) return
+        lastKnownScreenArea = Rect(area)
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        if (target1View?.isAttachedToWindow == true && ::target1Params.isInitialized) {
+            val nx = normalizedPosition(prefs, "t1", executionMode, "x", area, 0.43f)
+            val ny = normalizedPosition(prefs, "t1", executionMode, "y", area, 1f)
+            val (x, y) = targetPosition(area, nx, ny)
+            target1Params.x = x; target1Params.y = y
+            try { windowManager.updateViewLayout(target1View, target1Params) } catch (_: Exception) { }
+        }
+        if (target2View?.isAttachedToWindow == true && ::target2Params.isInitialized) {
+            val nx = normalizedPosition(prefs, "t2", executionMode, "x", area, 1f)
+            val ny = normalizedPosition(prefs, "t2", executionMode, "y", area, 1f)
+            val (x, y) = targetPosition(area, nx, ny)
+            target2Params.x = x; target2Params.y = y
+            try { windowManager.updateViewLayout(target2View, target2Params) } catch (_: Exception) { }
+        }
+
+        val actions = activeProfile?.layout?.actions?.filter { it.enabled }?.sortedBy { it.order }.orEmpty()
+        profileTargetViews.forEachIndexed { index, (view, params) ->
+            val action = actions.getOrNull(index) ?: return@forEachIndexed
+            params.x = (area.left + action.x.coerceIn(0f, 1f) * (area.width() - dp(54)).coerceAtLeast(0)).toInt()
+            params.y = (area.top + action.y.coerceIn(0f, 1f) * (area.height() - dp(54)).coerceAtLeast(0)).toInt()
+            try { windowManager.updateViewLayout(view, params) } catch (_: Exception) { }
+        }
+        Log.i("TWE_SCREEN", "screen_adapted bounds=${area.left},${area.top},${area.right},${area.bottom} density=${resources.displayMetrics.density}")
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     fun showOverlay(
         scheduledEpochMs: Long,
@@ -250,15 +361,14 @@ class AutoClickAccessibilityService : AccessibilityService() {
         this.clickIntervalMs = clickIntervalMs.coerceIn(50L, 1000L)
         autoStopOnPageChange = enableAutoStop
 
-        val sw = resources.displayMetrics.widthPixels
-        val sh = resources.displayMetrics.heightPixels
+        val safeArea = getSafeScreenArea()
+        lastKnownScreenArea = Rect(safeArea)
 
         if (profile == null) {
             target1View = CrosshairTargetView(this, "1", "#FACC15").also { view ->
-                val defaultX = (sw * 0.43).toInt()
-                val defaultY = sh - dp(86)
-                val savedX = prefs.getInt("t1_x_$executionMode", defaultX)
-                val savedY = prefs.getInt("t1_y_$executionMode", defaultY)
+                val nx = normalizedPosition(prefs, "t1", executionMode, "x", safeArea, 0.43f)
+                val ny = normalizedPosition(prefs, "t1", executionMode, "y", safeArea, 1f)
+                val (savedX, savedY) = targetPosition(safeArea, nx, ny)
                 target1Params = createCrosshairParams(savedX, savedY)
                 attachDragListener(view, target1Params, "t1", executionMode)
                 try { windowManager.addView(view, target1Params) } catch (_: Exception) { }
@@ -266,10 +376,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
             if (executionMode != MODE_SINGLE_TARGET) {
                 target2View = CrosshairTargetView(this, "2", "#4ADE80").also { view ->
-                    val defaultX = sw - dp(82)
-                    val defaultY = sh - dp(86)
-                    val savedX = prefs.getInt("t2_x_$executionMode", defaultX)
-                    val savedY = prefs.getInt("t2_y_$executionMode", defaultY)
+                    val nx = normalizedPosition(prefs, "t2", executionMode, "x", safeArea, 1f)
+                    val ny = normalizedPosition(prefs, "t2", executionMode, "y", safeArea, 1f)
+                    val (savedX, savedY) = targetPosition(safeArea, nx, ny)
                     target2Params = createCrosshairParams(savedX, savedY)
                     attachDragListener(view, target2Params, "t2", executionMode)
                     try { windowManager.addView(view, target2Params) } catch (_: Exception) { }
@@ -278,11 +387,8 @@ class AutoClickAccessibilityService : AccessibilityService() {
         } else {
             profile.layout.actions.filter { it.enabled }.sortedBy { it.order }.forEach { action ->
                 val view = CrosshairTargetView(this, action.order.toString(), "#FACC15")
-                val horizontalInset = dp(16)
-                val usableWidth = (sw - horizontalInset * 2).coerceAtLeast(1)
-                val centerX = horizontalInset + action.x * usableWidth
-                val left = (centerX - dp(27)).toInt().coerceIn(0, (sw - dp(54)).coerceAtLeast(0))
-                val top = (action.y * sh + getStatusBarHeight() - dp(27)).toInt().coerceIn(0, (sh - dp(54)).coerceAtLeast(0))
+                val left = (safeArea.left + action.x.coerceIn(0f, 1f) * (safeArea.width() - dp(54)).coerceAtLeast(0)).toInt()
+                val top = (safeArea.top + action.y.coerceIn(0f, 1f) * (safeArea.height() - dp(54)).coerceAtLeast(0)).toInt()
                 val params = createCrosshairParams(left, top)
                 profileTargetViews.add(view to params)
                 try { windowManager.addView(view, params) } catch (_: Exception) { }
@@ -650,10 +756,10 @@ class AutoClickAccessibilityService : AccessibilityService() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                        .putInt("${keyPrefix}_x_$mode", params.x)
-                        .putInt("${keyPrefix}_y_$mode", params.y)
-                        .apply()
+                    saveNormalizedTargetPosition(
+                        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                        keyPrefix, mode, params.x, params.y
+                    )
                     true
                 }
                 else -> false
@@ -679,11 +785,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     private fun performProfileTap(action: ActionPoint, onComplete: (Boolean) -> Unit) {
-        val sw = resources.displayMetrics.widthPixels.toFloat()
-        val sh = resources.displayMetrics.heightPixels.toFloat()
-        val horizontalInset = dp(16).toFloat()
-        val x = (horizontalInset + action.x * (sw - horizontalInset * 2f)).coerceIn(1f, sw - 1f)
-        val y = (action.y * sh + getStatusBarHeight()).coerceIn(1f, sh - 1f)
+        val area = getSafeScreenArea()
+        val x = (area.left + action.x.coerceIn(0f, 1f) * area.width()).coerceIn(area.left + 1f, area.right - 1f)
+        val y = (area.top + action.y.coerceIn(0f, 1f) * area.height()).coerceIn(area.top + 1f, area.bottom - 1f)
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
@@ -845,22 +949,21 @@ class AutoClickAccessibilityService : AccessibilityService() {
             return
         }
 
-        val sw = resources.displayMetrics.widthPixels.toFloat()
-        val sh = resources.displayMetrics.heightPixels.toFloat()
+        val area = getSafeScreenArea()
         val safeMargin = dp(10).toFloat()
         val halfSize = dp(54) / 2f
         val statusBarOffset = getStatusBarHeight().toFloat()
         val fallbackX = (params.x.toFloat() + halfSize)
-            .coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
+            .coerceIn(area.left + safeMargin, (area.right - safeMargin).coerceAtLeast(area.left + safeMargin + 1f))
         val fallbackY = (params.y.toFloat() + halfSize)
-            .coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
+            .coerceIn(area.top + safeMargin, (area.bottom - safeMargin).coerceAtLeast(area.top + safeMargin + 1f))
         val capturedPoint = when {
             target1View != null && params === target1Params && target1ScreenX >= 0 -> target1ScreenX.toFloat() to target1ScreenY.toFloat()
             target2View != null && params === target2Params && target2ScreenX >= 0 -> target2ScreenX.toFloat() to target2ScreenY.toFloat()
             else -> fallbackX to fallbackY
         }
-        val cx = capturedPoint.first.coerceIn(safeMargin, (sw - safeMargin).coerceAtLeast(safeMargin + 1f))
-        val cy = capturedPoint.second.coerceIn(safeMargin, (sh - safeMargin).coerceAtLeast(safeMargin + 1f))
+        val cx = capturedPoint.first.coerceIn(area.left + safeMargin, (area.right - safeMargin).coerceAtLeast(area.left + safeMargin + 1f))
+        val cy = capturedPoint.second.coerceIn(area.top + safeMargin, (area.bottom - safeMargin).coerceAtLeast(area.top + safeMargin + 1f))
         Log.i("TWE_GESTURE", "tap_prepare x=${cx.toInt()} y=${cy.toInt()} fallback=${capturedPoint.first == fallbackX && capturedPoint.second == fallbackY} display=${sw.toInt()}x${sh.toInt()}")
 
         fun tryAccessibilityFallback(): Boolean {
