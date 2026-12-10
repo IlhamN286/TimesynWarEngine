@@ -327,19 +327,23 @@ class AutoClickAccessibilityService : AccessibilityService() {
         lastKnownDensity = density
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        if (target1View?.isAttachedToWindow == true && ::target1Params.isInitialized) {
-            val nx = normalizedPosition(prefs, "t1", executionMode, "x", area, 0.43f)
-            val ny = normalizedPosition(prefs, "t1", executionMode, "y", area, 1f)
-            val (x, y) = targetPosition(area, nx, ny)
-            target1Params.x = x; target1Params.y = y
-            try { windowManager.updateViewLayout(target1View, target1Params) } catch (_: Exception) { }
+        target1View?.let { view ->
+            if (view.isAttachedToWindow && ::target1Params.isInitialized) {
+                val nx = normalizedPosition(prefs, "t1", executionMode, "x", area, 0.43f)
+                val ny = normalizedPosition(prefs, "t1", executionMode, "y", area, 1f)
+                val (x, y) = targetPosition(area, nx, ny)
+                target1Params.x = x; target1Params.y = y
+                try { windowManager.updateViewLayout(view, target1Params) } catch (_: Exception) { }
+            }
         }
-        if (target2View?.isAttachedToWindow == true && ::target2Params.isInitialized) {
-            val nx = normalizedPosition(prefs, "t2", executionMode, "x", area, 1f)
-            val ny = normalizedPosition(prefs, "t2", executionMode, "y", area, 1f)
-            val (x, y) = targetPosition(area, nx, ny)
-            target2Params.x = x; target2Params.y = y
-            try { windowManager.updateViewLayout(target2View, target2Params) } catch (_: Exception) { }
+        target2View?.let { view ->
+            if (view.isAttachedToWindow && ::target2Params.isInitialized) {
+                val nx = normalizedPosition(prefs, "t2", executionMode, "x", area, 1f)
+                val ny = normalizedPosition(prefs, "t2", executionMode, "y", area, 1f)
+                val (x, y) = targetPosition(area, nx, ny)
+                target2Params.x = x; target2Params.y = y
+                try { windowManager.updateViewLayout(view, target2Params) } catch (_: Exception) { }
+            }
         }
 
         val actions = activeProfile?.layout?.actions?.filter { it.enabled }?.sortedBy { it.order }.orEmpty()
