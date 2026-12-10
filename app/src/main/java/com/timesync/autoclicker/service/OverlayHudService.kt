@@ -249,7 +249,7 @@ class OverlayHudService : Service() {
         windowManager.addView(miniButtonView, miniButtonParams)
         miniButtonView?.visibility = View.GONE
 
-        // 2. Marker T1 (disembunyikan selama sesi WAR aktif)
+        // 2. Marker T1
         markerT1View = LayoutInflater.from(this).inflate(R.layout.overlay_marker, null).apply {
             findViewById<TextView>(R.id.tvMarkerLabel).text =
                 if (config.targetApp.singleTargetDefault) "T1*" else "T1"
@@ -272,11 +272,9 @@ class OverlayHudService : Service() {
             saveCurrentMarkerCoordinates()
         }
         windowManager.addView(markerT1View, t1Params)
-        // After WindowManager lays out the overlay, reconcile its actual on-screen
-        // origin with the absolute display coordinates persisted by PrefsManager.
         markerT1View?.post { restoreStoredMarkerCoordinates() }
 
-        // 3. Marker T2 (disembunyikan selama sesi WAR aktif)
+        // 3. Marker T2
         if (!config.targetApp.singleTargetDefault) {
             markerT2View = LayoutInflater.from(this).inflate(R.layout.overlay_marker, null).apply {
                 setBackgroundResource(R.drawable.bg_marker_t2)
@@ -304,8 +302,10 @@ class OverlayHudService : Service() {
     }
 
     /**
-     * Marker coordinates are locked while WAR runs. When STOP is detected,
-     * restore the last persisted positions before making markers visible.
+     * During TEST keep markers visible and locked so the injected point can be
+     * resolved from the exact on-screen center. WAR/SPAM still hide markers.
+     * Gesture pass-through makes visible markers transparent to the target app
+     * only while Android is dispatching the synthetic tap.
      */
     private fun syncWarUiState() {
         val running = TimesyncAccessibilityService.isRunning
@@ -323,8 +323,10 @@ class OverlayHudService : Service() {
             if (running) View.GONE else View.VISIBLE
 
         if (running) {
-            markerT1View?.visibility = View.GONE
-            markerT2View?.visibility = View.GONE
+            val showTestMarkers = operation == "TEST" && !hudMinimized
+            val markerVisibility = if (showTestMarkers) View.VISIBLE else View.GONE
+            markerT1View?.visibility = markerVisibility
+            markerT2View?.visibility = markerVisibility
         } else {
             if (lastObservedRunning) restoreStoredMarkerCoordinates()
             val visibility = if (hudMinimized) View.GONE else View.VISIBLE
@@ -341,8 +343,6 @@ class OverlayHudService : Service() {
         t1Params.width = markerSize
         t1Params.height = markerSize
         markerT1View?.let { view ->
-            // getLocationOnScreen() exposes the actual screen origin of this overlay
-            // window, including OEM-specific status/navigation inset behavior.
             val location = IntArray(2)
             view.getLocationOnScreen(location)
             val windowOffsetX = location[0] - t1Params.x
@@ -382,8 +382,6 @@ class OverlayHudService : Service() {
                 textSize = 20f
                 isFocusableInTouchMode = true
             }
-            // Use the platform dialog: this Service is themed with Material3, not
-            // an AppCompatActivity. AppCompat AlertDialog here can crash on some devices.
             val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Atur Jam Target WAR (WIB)")
                 .setMessage("Ubah jam target langsung dari Floating HUD. Format: HH:mm:ss:SSS")
@@ -448,13 +446,6 @@ class OverlayHudService : Service() {
      */
     private fun resolveMarkerCenter(marker: String, fallbackX: Float, fallbackY: Float): Pair<Float, Float> {
         val view = if (marker == "T1") markerT1View else markerT2View
-
-        // syncWarUiState() deliberately hides target markers as soon as any
-        // automation starts, including TEST. A GONE view is not a reliable
-        // source of screen coordinates: some Android/OEM layouts report its
-        // detached/empty position rather than the last visible marker bounds.
-        // In that state use the persisted screen-space center supplied by the
-        // config. Only read live bounds while the marker is actually visible.
         if (view == null || !view.isShown ||
             view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0
         ) {
@@ -466,7 +457,6 @@ class OverlayHudService : Service() {
         val centerX = location[0] + view.width / 2f
         val centerY = location[1] + view.height / 2f
 
-        // Reject invalid live bounds instead of injecting a tap at (0, 0).
         if (centerX < 0f || centerY < 0f ||
             centerX >= resources.displayMetrics.widthPixels ||
             centerY >= resources.displayMetrics.heightPixels
@@ -496,7 +486,6 @@ class OverlayHudService : Service() {
             if (view == null) return
             changed.add(PreviousState(view, params, params.flags, params.alpha))
             params.flags = if (enabled) params.flags or flag else params.flags and flag.inv()
-            // Android 12+ permits pass-through for a fully transparent overlay.
             params.alpha = if (enabled) 0f else 1f
             windowManager.updateViewLayout(view, params)
         }
@@ -534,8 +523,6 @@ class OverlayHudService : Service() {
     }
 
     private fun saveCurrentMarkerCoordinates() {
-        // Persist the marker's real screen-space center, not WindowManager's
-        // local x/y. The latter can have OEM/system-bar offsets.
         fun screenCenter(view: View?, fallbackX: Int, fallbackY: Int, width: Int, height: Int): Pair<Int, Int> {
             if (view == null) return fallbackX to fallbackY
             val location = IntArray(2)
@@ -566,8 +553,6 @@ class OverlayHudService : Service() {
             private val touchSlop = ViewConfiguration.get(this@OverlayHudService).scaledTouchSlop
 
             override fun onTouch(v: View?, event: MotionEvent): Boolean {
-                // Hard guard: even if a marker receives a stale/in-flight touch
-                // while WAR starts, it must never move or persist new coordinates.
                 if (TimesyncAccessibilityService.isRunning) return true
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
