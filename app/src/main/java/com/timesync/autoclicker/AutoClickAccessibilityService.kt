@@ -85,6 +85,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
     private var target2ScreenX = -1
     private var target2ScreenY = -1
     private var lastKnownScreenArea: Rect? = null
+    private var lastKnownDensity: Float = 0f
 
     private var anchorTargetElapsedMs: Long = 0L
     private var executionMode = MODE_SHIPPING_REFRESH
@@ -152,7 +153,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!isExecuting.get() || event == null) return
+        if (event == null) return
+        updateOverlayPositionsForCurrentScreen()
+        if (!isExecuting.get()) return
         val selectedProfile = activeProfile
         if (selectedProfile != null) {
             val eventPackage = event.packageName?.toString()
@@ -313,8 +316,10 @@ class AutoClickAccessibilityService : AccessibilityService() {
     private fun updateOverlayPositionsForCurrentScreen() {
         if (!::windowManager.isInitialized) return
         val area = getSafeScreenArea()
-        if (lastKnownScreenArea == area) return
+        val density = resources.displayMetrics.density
+        if (lastKnownScreenArea == area && lastKnownDensity == density) return
         lastKnownScreenArea = Rect(area)
+        lastKnownDensity = density
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         if (target1View?.isAttachedToWindow == true && ::target1Params.isInitialized) {
@@ -369,6 +374,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
         val safeArea = getSafeScreenArea()
         lastKnownScreenArea = Rect(safeArea)
+        lastKnownDensity = resources.displayMetrics.density
 
         if (profile == null) {
             target1View = CrosshairTargetView(this, "1", "#FACC15").also { view ->
