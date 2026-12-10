@@ -317,7 +317,12 @@ class AutoClickAccessibilityService : AccessibilityService() {
         if (!::windowManager.isInitialized) return
         val area = getSafeScreenArea()
         val density = resources.displayMetrics.density
-        if (lastKnownScreenArea == area && lastKnownDensity == density) return
+        val geometryChanged = lastKnownScreenArea != null &&
+            (lastKnownScreenArea != area || lastKnownDensity != density)
+        if (!geometryChanged && lastKnownScreenArea == area && lastKnownDensity == density) return
+        if (geometryChanged && (isScheduled.get() || isExecuting.get())) {
+            stopExecution("LAYAR BERUBAH")
+        }
         lastKnownScreenArea = Rect(area)
         lastKnownDensity = density
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -798,8 +803,11 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
     private fun performProfileTap(action: ActionPoint, onComplete: (Boolean) -> Unit) {
         val area = getSafeScreenArea()
-        val x = (area.left + action.x.coerceIn(0f, 1f) * area.width()).coerceIn(area.left + 1f, area.right - 1f)
-        val y = (area.top + action.y.coerceIn(0f, 1f) * area.height()).coerceIn(area.top + 1f, area.bottom - 1f)
+        val markerHalf = dp(54) / 2f
+        val x = (area.left + markerHalf + action.x.coerceIn(0f, 1f) * (area.width() - dp(54)).coerceAtLeast(0))
+            .coerceIn(area.left + 1f, area.right - 1f)
+        val y = (area.top + markerHalf + action.y.coerceIn(0f, 1f) * (area.height() - dp(54)).coerceAtLeast(0))
+            .coerceIn(area.top + 1f, area.bottom - 1f)
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
