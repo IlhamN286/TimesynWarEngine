@@ -235,13 +235,20 @@ class AutoClickAccessibilityService : AccessibilityService() {
      */
     private fun getSafeScreenArea(): Rect {
         val bounds: Rect
-        val insets: android.graphics.Insets?
+        var insetLeft = 0
+        var insetTop = 0
+        var insetRight = 0
+        var insetBottom = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val metrics = windowManager.currentWindowMetrics
             bounds = Rect(metrics.bounds)
-            insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
             )
+            insetLeft = insets.left
+            insetTop = insets.top
+            insetRight = insets.right
+            insetBottom = insets.bottom
         } else {
             @Suppress("DEPRECATION")
             val displayMetrics = android.util.DisplayMetrics().also {
@@ -249,17 +256,16 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 windowManager.defaultDisplay.getRealMetrics(it)
             }
             bounds = Rect(0, 0, displayMetrics.widthPixels, displayMetrics.heightPixels)
-            val status = getStatusBarHeight()
+            insetTop = getStatusBarHeight()
             val navId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-            val nav = if (navId > 0) resources.getDimensionPixelSize(navId) else 0
-            insets = android.graphics.Insets.of(0, status, 0, nav)
+            insetBottom = if (navId > 0) resources.getDimensionPixelSize(navId) else 0
         }
 
         val safe = Rect(
-            bounds.left + insets.left,
-            bounds.top + insets.top,
-            bounds.right - insets.right,
-            bounds.bottom - insets.bottom
+            bounds.left + insetLeft,
+            bounds.top + insetTop,
+            bounds.right - insetRight,
+            bounds.bottom - insetBottom
         )
         if (safe.width() < dp(100) || safe.height() < dp(100)) return bounds
         return safe
